@@ -2,7 +2,13 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../db/db';
 import { repo } from '../../db/repo';
-import { createWithRecurrence, markPaid, payOccurrenceWith, skipOccurrence } from './actions';
+import {
+  createWithRecurrence,
+  markPaid,
+  payOccurrenceWith,
+  recordAutoPayments,
+  skipOccurrence,
+} from './actions';
 
 beforeEach(async () => {
   await Promise.all(db.tables.map((t) => t.clear()));
@@ -115,5 +121,52 @@ describe('payOccurrenceWith', () => {
     await undo();
     expect((await db.transactions.get(tx!.id))!.deleted).toBe(true);
     expect((await db.recurring.get(r.id))!.nextDueDate).toBe('2027-01-31');
+  });
+});
+
+describe('recordAutoPayments (RID)', () => {
+  async function ridRent() {
+    const r = await rent();
+    await repo.update('recurring', r.id, { paymentMethod: 'rid' });
+    return r;
+  }
+
+  it('records every due occurrence on its due date and moves the recurrence past today', async () => {
+    const r = await ridRent();
+    const result = await recordAutoPayments('2027-03-05');
+    expect(result!.recorded).toEqual([{ name: 'Affitto', count: 2, totalCents: 150000 }]);
+    const txs = await db.transactions.orderBy('date').toArray();
+    expect(txs.map((t) => t.date)).toEqual(['2027-01-31', '2027-02-28']);
+    expect(txs[0]).toMatchObject({
+      type: 'expense',
+      amountCents: 75000,
+      accountId: 'acc',
+      categoryId: 'cat',
+      recurringId: r.id,
+    });
+    expect((await db.recurring.get(r.id))!.nextDueDate).toBe('2027-03-31');
+    // Nothing more to do.
+    expect(await recordAutoPayments('2027-03-05')).toBeNull();
+  });
+
+  it('leaves manual recurrences and future due dates alone', async () => {
+    await rent();
+    await ridRent();
+    expect(await recordAutoPayments('2027-01-30')).toBeNull();
+    expect(await db.transactions.count()).toBe(0);
+  });
+
+  it('never records the same occurrence twice, even if it was deleted', async () => {
+    const r = await ridRent();
+    const first = await recordAutoPayments('2027-01-31');
+    await first!.undo();
+    expect((await db.transactions.toArray()).every((t) => t.deleted)).toBe(true);
+    // The occurrence counts as skipped: the due date stays moved on.
+    expect((await db.recurring.get(r.id))!.nextDueDate).toBe('2027-02-28');
+    // A stale device moving the date back (or a sync) doesn't resurrect it.
+    await repo.update('recurring', r.id, { nextDueDate: '2027-01-31' });
+    const again = await recordAutoPayments('2027-01-31');
+    expect(again!.recorded).toEqual([]);
+    expect(await db.transactions.count()).toBe(1);
   });
 });

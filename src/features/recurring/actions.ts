@@ -1,7 +1,8 @@
 /** Recurring payment operations (atomic, always through repo). */
+import { db } from '../../db/db';
 import { repo } from '../../db/repo';
 import type { ISODate, Recurring, RecurringFrequency, Transaction, TxType } from '../../db/types';
-import { advanceDueDate, anchorDayFor } from '../../lib/recurring';
+import { advanceDueDate, anchorDayFor, autoPayPlan, autoPayTxId } from '../../lib/recurring';
 
 export interface Payment {
   type: Exclude<TxType, 'transfer'>;
@@ -119,6 +120,68 @@ export async function payOccurrenceWith(
       repo.atomically(async () => {
         await repo.softDelete('transactions', tx.id);
         await repo.update('recurring', r.id, { nextDueDate: previousDue });
+      }),
+  };
+}
+
+export interface AutoPayResult extends Undo {
+  /** One entry per recurrence that got movements, for the toast. */
+  recorded: Array<{ name: string; count: number; totalCents: number }>;
+}
+
+/**
+ * RID: records the movement of every occurrence due by `today` of active direct-debit recurrences
+ * (amount, account, scope and category of the recurrence, dated on the due date) and moves each
+ * one past today. Reads the recurrences inside the transaction, so two overlapping runs can't
+ * record the same occurrence twice; movements have a fixed id per occurrence (`autoPayTxId`) and
+ * one that already exists, even deleted by the user, is not written again.
+ */
+export async function recordAutoPayments(today: ISODate): Promise<AutoPayResult | null> {
+  const done = await repo.atomically(async () => {
+    const out: Array<{
+      r: Recurring;
+      txIds: string[];
+      count: number;
+    }> = [];
+    const list = await db.recurring
+      .filter((r) => !r.deleted && r.paymentMethod === 'rid')
+      .toArray();
+    for (const r of list) {
+      const plan = autoPayPlan(r, today);
+      if (!plan) continue;
+      const txIds: string[] = [];
+      for (const date of plan.dates) {
+        const id = autoPayTxId(r.id, date);
+        if (await db.transactions.get(id)) continue;
+        await repo.create('transactions', {
+          id,
+          date,
+          type: 'expense',
+          amountCents: r.amountCents,
+          scope: r.scope,
+          categoryId: r.categoryId,
+          accountId: r.accountId,
+          note: `${r.name} (RID)`,
+          tags: [],
+          recurringId: r.id,
+        });
+        txIds.push(id);
+      }
+      await repo.update('recurring', r.id, { nextDueDate: plan.nextDueDate });
+      out.push({ r, txIds, count: txIds.length });
+    }
+    return out;
+  });
+  if (done.length === 0) return null;
+  return {
+    recorded: done
+      .filter((d) => d.count > 0)
+      .map((d) => ({ name: d.r.name, count: d.count, totalCents: d.count * d.r.amountCents })),
+    // Deletes the movements but keeps the due dates moved on: those occurrences count as skipped
+    // (e.g. the debit didn't happen). Putting the dates back would only record them again.
+    undo: () =>
+      repo.atomically(async () => {
+        for (const d of done) for (const id of d.txIds) await repo.softDelete('transactions', id);
       }),
   };
 }

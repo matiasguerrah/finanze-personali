@@ -480,6 +480,9 @@ function dueAlerts_(t, today, sent) {
     .forEach(function (r) {
       var days = daysBetween(today, r.nextDueDate);
       if (days > int_(r.reminderDaysBefore)) return;
+      // RID (direct debit, isAutoPay in lib/recurring): advance notice only, the app records it.
+      var autoPay = r.paymentMethod === 'rid' && int_(r.amountCents) > 0;
+      if (autoPay && days < 0) return;
       var key = 'due:' + r.id + ':' + r.nextDueDate;
       if (sent.indexOf(key) >= 0) return;
       var when =
@@ -494,6 +497,7 @@ function dueAlerts_(t, today, sent) {
       out.push({
         keys: [key],
         text:
+          (autoPay ? 'Addebito RID ' : '') +
           r.name +
           ': ' +
           formatDateIt(r.nextDueDate) +

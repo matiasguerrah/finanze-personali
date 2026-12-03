@@ -5,7 +5,13 @@ import { repo } from '../../db/repo';
 import type { Recurring } from '../../db/types';
 import { formatShortDate, todayRome } from '../../lib/dates';
 import { proposalForRecurring } from '../../lib/tax';
-import { dueText, frequencyText, groupByDueStatus, type DueStatus } from '../../lib/recurring';
+import {
+  dueText,
+  frequencyText,
+  groupByDueStatus,
+  isAutoPay,
+  type DueStatus,
+} from '../../lib/recurring';
 import { Amount } from '../../components/Amount';
 import { BusinessBadge } from '../../components/BusinessBadge';
 import { CategoryIcon } from '../../components/CategoryIcon';
@@ -62,6 +68,7 @@ export function RecurringPage() {
     const category = categories.find((c) => c.id === r.categoryId);
     const account = accounts.find((a) => a.id === r.accountId);
     const needsAttention = status === 'overdue' || status === 'dueSoon';
+    const auto = isAutoPay(r);
     let amount: ReactNode;
     const proposal = r.amountCents === 0 && taxCtx ? proposalForRecurring(taxCtx, r) : null;
     if (proposal)
@@ -124,6 +131,7 @@ export function RecurringPage() {
                 {' · '}
                 {frequencyText(r)}
                 {account ? ` · ${account.name}` : ''}
+                {auto && ' · addebito RID'}
               </span>
             </span>
             <span className="shrink-0 text-right">{amount}</span>
@@ -143,7 +151,7 @@ export function RecurringPage() {
             ]}
           />
         </div>
-        {needsAttention && (
+        {needsAttention && !auto && (
           <button
             type="button"
             onClick={() => setPaying(r)}

@@ -149,6 +149,9 @@ describe('computeAlerts', () => {
     recurring({ id: 'far', nextDueDate: '2026-12-20' }),
     recurring({ id: 'late', name: 'Bolletta', nextDueDate: '2026-11-10', amountCents: 0 }),
     recurring({ id: 'paused', nextDueDate: '2026-11-17', active: false }),
+    // RID: past due dates are recorded by the app, only the advance notice is mailed.
+    recurring({ id: 'ridLate', name: 'Luce', nextDueDate: '2026-11-10', paymentMethod: 'rid' }),
+    recurring({ id: 'ridSoon', name: 'Mutuo', nextDueDate: '2026-11-18', paymentMethod: 'rid' }),
     recurring({
       id: 'tax',
       name: 'Imposta sostitutiva: 2° acconto',
@@ -175,7 +178,9 @@ describe('computeAlerts', () => {
       (r) => `due:${r.id}:${r.nextDueDate}`,
     );
     expect(new Set(mail.keys)).toEqual(new Set([...appBudgetKeys, ...appDueKeys]));
-    expect(mail.subject).toBe('Conti: 5 nuovi avvisi');
+    expect(mail.subject).toBe('Conti: 6 nuovi avvisi');
+    expect(mail.body).not.toContain('Luce');
+    expect(mail.body).toContain('Addebito RID Mutuo: 18/11/2026 (tra 2 giorni)');
     expect(mail.body).toContain('Spese tutte (questo mese): attenzione, 85,00 € su 100,00 € (85%)');
     expect(mail.body).toContain('Contributi INPS (questo mese): SUPERATA, 500,00 € su 300,00 €');
     expect(mail.body).toContain('Bolletta: 10/11/2026 (scaduta da 6 giorni) · importo da definire');

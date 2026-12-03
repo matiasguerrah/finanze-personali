@@ -3,6 +3,9 @@ import {
   advanceDueDate,
   anchorDayFor,
   attentionCount,
+  autoPayPlan,
+  autoPayTxId,
+  isAutoPay,
   dueStatus,
   dueOccurrencesFor,
   dueText,
@@ -65,7 +68,7 @@ describe('nextYearlyOccurrence', () => {
 const r = (
   id: string,
   nextDueDate: string,
-  extra: { active?: boolean; deleted?: boolean } = {},
+  extra: { active?: boolean; deleted?: boolean; paymentMethod?: 'rid'; amountCents?: number } = {},
 ) => ({
   id,
   nextDueDate,
@@ -106,6 +109,52 @@ describe('groupByDueStatus / attentionCount', () => {
   it('counts only active, non-deleted items needing attention', () => {
     expect(attentionCount(list, today)).toBe(2);
   });
+  it('RID recurrences never need attention, unless the amount is unknown', () => {
+    const rid = { paymentMethod: 'rid' as const, amountCents: 1000 };
+    expect(attentionCount([r('a', '2026-11-01', rid), r('b', '2026-11-16', rid)], today)).toBe(0);
+    expect(attentionCount([r('c', '2026-11-01', { ...rid, amountCents: 0 })], today)).toBe(1);
+  });
+});
+
+describe('RID auto-pay', () => {
+  const base = {
+    nextDueDate: '2026-10-31',
+    frequency: 'monthly' as const,
+    anchorDay: 31,
+    active: true,
+    deleted: false,
+    paymentMethod: 'rid' as const,
+    amountCents: 5000,
+  };
+  it('isAutoPay needs RID and a known amount', () => {
+    expect(isAutoPay(base)).toBe(true);
+    expect(isAutoPay({ ...base, amountCents: 0 })).toBe(false);
+    expect(isAutoPay({ amountCents: 5000 })).toBe(false);
+  });
+  it('lists every occurrence due by today and the next due date after them', () => {
+    expect(autoPayPlan(base, '2026-12-31')).toEqual({
+      dates: ['2026-10-31', '2026-11-30', '2026-12-31'],
+      nextDueDate: '2027-01-31',
+    });
+    expect(autoPayPlan(base, '2026-10-30')).toBeNull();
+  });
+  it('ignores manual, inactive, deleted and amount-less recurrences', () => {
+    const today = '2026-12-31';
+    expect(autoPayPlan({ ...base, paymentMethod: undefined }, today)).toBeNull();
+    expect(autoPayPlan({ ...base, active: false }, today)).toBeNull();
+    expect(autoPayPlan({ ...base, deleted: true }, today)).toBeNull();
+    expect(autoPayPlan({ ...base, amountCents: 0 }, today)).toBeNull();
+  });
+  it('caps a long backlog per run', () => {
+    const daily = { ...base, frequency: 'custom' as const, customDays: 1, anchorDay: undefined };
+    const plan = autoPayPlan({ ...daily, nextDueDate: '2026-01-01' }, '2026-12-31')!;
+    expect(plan.dates).toHaveLength(60);
+    expect(plan.nextDueDate).toBe('2026-03-02');
+  });
+  it('the movement id is fixed per occurrence', () => {
+    expect(autoPayTxId('r1', '2026-11-30')).toBe(autoPayTxId('r1', '2026-11-30'));
+    expect(autoPayTxId('r1', '2026-11-30')).not.toBe(autoPayTxId('r1', '2026-12-31'));
+  });
 });
 
 describe('validateRecurring', () => {
@@ -118,6 +167,13 @@ describe('validateRecurring', () => {
     nextDueDate: '2026-12-01',
     reminderDaysBefore: 3,
   };
+  it('RID needs an amount and an expense category', () => {
+    expect(validateRecurring({ ...ok, paymentMethod: 'rid', categoryType: 'expense' })).toEqual([]);
+    expect(validateRecurring({ ...ok, paymentMethod: 'rid', amountCents: 0 })).toHaveLength(1);
+    expect(validateRecurring({ ...ok, paymentMethod: 'rid', categoryType: 'income' })).toHaveLength(
+      1,
+    );
+  });
   it('accepts a valid record and amount 0 (still unknown)', () => {
     expect(validateRecurring(ok)).toEqual([]);
     expect(validateRecurring({ ...ok, amountCents: 0 })).toEqual([]);

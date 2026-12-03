@@ -1,6 +1,6 @@
 /** Pure decisions about local notifications (the browser calls live in src/state/notify.ts). */
 import type { ISODate, Recurring } from '../db/types';
-import { dueStatus } from './recurring';
+import { dueStatus, isAutoPay } from './recurring';
 
 export interface NotificationEnv {
   hasNotificationApi: boolean;
@@ -34,12 +34,18 @@ export function dueAlertKey(r: Pick<Recurring, 'id' | 'nextDueDate'>): string {
   return `due:${r.id}:${r.nextDueDate}`;
 }
 
-/** Active recurrences that are overdue or within their reminder window and not notified yet. */
+/**
+ * Active recurrences that are overdue or within their reminder window and not notified yet.
+ * RID ones get the advance notice (money must be on the account) but never "overdue": the app
+ * records them on the due date.
+ */
 export function pendingDueReminders<
-  R extends Pick<Recurring, 'id' | 'nextDueDate' | 'reminderDaysBefore' | 'active' | 'deleted'>,
+  R extends Pick<Recurring, 'id' | 'nextDueDate' | 'reminderDaysBefore' | 'active' | 'deleted'> &
+    Partial<Pick<Recurring, 'paymentMethod' | 'amountCents'>>,
 >(list: R[], today: ISODate, shown: ReadonlySet<string>): R[] {
-  return list.filter(
-    (r) =>
-      !r.deleted && r.active && dueStatus(r, today) !== 'upcoming' && !shown.has(dueAlertKey(r)),
-  );
+  return list.filter((r) => {
+    if (r.deleted || !r.active || shown.has(dueAlertKey(r))) return false;
+    const status = dueStatus(r, today);
+    return status === 'dueSoon' || (status === 'overdue' && !isAutoPay(r));
+  });
 }

@@ -116,6 +116,7 @@ export const COLUMNS: { [K in SyncedTable]: readonly Col<SyncedRecordMap[K]>[] }
     { name: 'reminderDaysBefore', kind: 'int' },
     { name: 'active', kind: 'bool' },
     { name: 'taxKind', kind: 'optStr' },
+    { name: 'paymentMethod', kind: 'optStr' },
   ]),
   debts: columns<Debt>()([
     { name: 'name', kind: 'str' },

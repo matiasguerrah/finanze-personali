@@ -98,6 +98,8 @@ export interface Budget extends BaseRecord {
 
 export type RecurringFrequency = 'monthly' | 'bimonthly' | 'quarterly' | 'yearly' | 'custom';
 export type TaxKind = 'balanceAndFirstAdvance' | 'secondAdvance';
+/** How a recurrence is paid. Absent = by hand ("Segna come pagata"). */
+export type PaymentMethod = 'rid';
 
 export interface Recurring extends BaseRecord {
   name: string;
@@ -118,6 +120,11 @@ export interface Recurring extends BaseRecord {
   reminderDaysBefore: number;
   active: boolean;
   taxKind?: TaxKind;
+  /**
+   * 'rid': direct debit (SEPA/RID). On the due date the app records the movement by itself
+   * (`recordAutoPayments`), so the user never has to mark it as paid. Expenses with an amount only.
+   */
+  paymentMethod?: PaymentMethod;
 }
 
 /**

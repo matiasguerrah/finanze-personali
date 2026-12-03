@@ -19,7 +19,7 @@ import {
 import { addDaysISO, formatShortDate, todayRome, yearOf } from '../lib/dates';
 import { formatCents } from '../lib/money';
 import { dueAlertKey, pendingDueReminders } from '../lib/notifications';
-import { dueText } from '../lib/recurring';
+import { dueText, isAutoPay } from '../lib/recurring';
 import { pendingThresholdAlert, taxYear, thresholdText } from '../lib/tax';
 import { useToast } from './toast';
 import { showLocalNotification } from './notify';
@@ -88,7 +88,7 @@ export function AlertWatcher() {
       for (const r of pendingDueReminders(recurring, today, shown)) {
         const amount = r.amountCents > 0 ? ` · ${formatCents(r.amountCents)}` : '';
         const sent = await showLocalNotification(
-          `Scadenza: ${r.name}`,
+          `${isAutoPay(r) ? 'Addebito RID' : 'Scadenza'}: ${r.name}`,
           `${formatShortDate(r.nextDueDate)} (${dueText(r.nextDueDate, today)})${amount}`,
           { tag: dueAlertKey(r), path: '/scadenze' },
         );

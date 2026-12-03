@@ -16,6 +16,7 @@ import { ReportPage } from './features/report/ReportPage';
 import { TaxParamsPage } from './features/tax/TaxParamsPage';
 import { DebtDetailPage } from './features/debts/DebtDetailPage';
 import { AlertWatcher } from './state/AlertWatcher';
+import { AutoPayWatcher } from './state/AutoPayWatcher';
 import { SyncScheduler } from './sync/SyncScheduler';
 import { SyncSettingsPage } from './sync/SyncSettingsPage';
 
@@ -24,6 +25,7 @@ export default function App() {
     <ScopeFilterProvider>
       <ToastProvider>
         <AlertWatcher />
+        <AutoPayWatcher />
         <SyncScheduler />
         <EntryProvider>
           <HashRouter>

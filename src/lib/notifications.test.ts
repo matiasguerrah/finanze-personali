@@ -61,6 +61,11 @@ describe('pendingDueReminders', () => {
     const shown = new Set([dueAlertKey(list[0]!)]);
     expect(pendingDueReminders(list, '2026-11-15', shown).map((x) => x.id)).toEqual(['soon']);
   });
+  it('RID: advance notice yes, overdue no', () => {
+    const rid = { paymentMethod: 'rid' as const, amountCents: 1000 };
+    const list = [r('late', '2026-11-10', rid), r('soon', '2026-11-17', rid)];
+    expect(pendingDueReminders(list, '2026-11-15', new Set()).map((x) => x.id)).toEqual(['soon']);
+  });
   it('a new due date is a new reminder', () => {
     expect(dueAlertKey(r('x', '2026-12-01'))).not.toBe(dueAlertKey(r('x', '2027-01-01')));
   });

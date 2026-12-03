@@ -29,6 +29,7 @@ export function RecurringForm({ recurring: r, categories, accounts, onClose }: P
   const [customDays, setCustomDays] = useState(r?.customDays ? String(r.customDays) : '');
   const [nextDueDate, setNextDueDate] = useState(r?.nextDueDate ?? todayRome());
   const [reminder, setReminder] = useState(String(r?.reminderDaysBefore ?? 3));
+  const [rid, setRid] = useState(r?.paymentMethod === 'rid');
   const [submitted, setSubmitted] = useState(false);
 
   const category = categories.find((c) => c.id === categoryId);
@@ -52,8 +53,11 @@ export function RecurringForm({ recurring: r, categories, accounts, onClose }: P
     nextDueDate,
     anchorDay,
     reminderDaysBefore: reminder.trim() === '' ? NaN : Number(reminder),
+    paymentMethod: rid ? ('rid' as const) : undefined,
   };
-  const errors = validateRecurring(data);
+  const errors = validateRecurring({ ...data, categoryType: category?.type });
+  const canRid = category?.type !== 'income';
+  const today = todayRome();
 
   async function save() {
     setSubmitted(true);
@@ -118,6 +122,7 @@ export function RecurringForm({ recurring: r, categories, accounts, onClose }: P
           onChange={(e) => {
             setCategoryId(e.target.value);
             if (!r) setScope(undefined); // follow the new category's default
+            if (categories.find((c) => c.id === e.target.value)?.type === 'income') setRid(false);
           }}
         >
           <option value="" disabled>
@@ -210,6 +215,27 @@ export function RecurringForm({ recurring: r, categories, accounts, onClose }: P
           />
         </label>
       </div>
+      {canRid && (
+        <div className="flex flex-col gap-1">
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-[var(--app-accent)]"
+              checked={rid}
+              onChange={(e) => setRid(e.target.checked)}
+            />
+            Addebito automatico (RID / domiciliazione)
+          </label>
+          {rid && (
+            <p className="text-sm text-muted">
+              Alla scadenza il movimento viene registrato da solo, con questo importo e conto: non
+              serve segnarla come pagata.
+              {nextDueDate < today && ' Le scadenze già passate verranno registrate subito.'}
+              {estimated && ' Se l’addebito reale è diverso, correggi il movimento.'}
+            </p>
+          )}
+        </div>
+      )}
       {submitted && errors.length > 0 && (
         <ul role="alert" className="text-sm text-danger">
           {errors.map((e) => (

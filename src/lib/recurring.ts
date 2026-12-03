@@ -1,6 +1,6 @@
 /** Recurring payments: due-date arithmetic, status and validation. */
 import { getDaysInMonth } from 'date-fns';
-import type { ISODate, Recurring, RecurringFrequency } from '../db/types';
+import type { ISODate, PaymentMethod, Recurring, RecurringFrequency } from '../db/types';
 import { addDaysISO, addMonthsISO, daysBetween, fromISODate, isISODate } from './dates';
 
 const MONTHS: Partial<Record<RecurringFrequency, number>> = {
@@ -76,9 +76,68 @@ export function groupByDueStatus<R extends RecurringLike>(list: R[], today: ISOD
   return g;
 }
 
-/** Number of active recurrences that need attention (overdue or due soon): the nav badge. */
-export function attentionCount(list: RecurringLike[], today: ISODate): number {
-  return list.filter((r) => !r.deleted && r.active && dueStatus(r, today) !== 'upcoming').length;
+/**
+ * Paid by direct debit (RID) and recorded by the app on the due date. Needs a known amount:
+ * a RID recurrence with amount 0 ("da definire") is treated as manual, so it still asks for one.
+ */
+export function isAutoPay(r: { paymentMethod?: PaymentMethod; amountCents?: number }): boolean {
+  return r.paymentMethod === 'rid' && (r.amountCents ?? 0) > 0;
+}
+
+/**
+ * Number of active recurrences that need attention (overdue or due soon): the nav badge.
+ * RID ones are excluded: nothing to do, the app records them.
+ */
+export function attentionCount(
+  list: Array<RecurringLike & Partial<Pick<Recurring, 'paymentMethod' | 'amountCents'>>>,
+  today: ISODate,
+): number {
+  return list.filter(
+    (r) => !r.deleted && r.active && !isAutoPay(r) && dueStatus(r, today) !== 'upcoming',
+  ).length;
+}
+
+/** At most this many occurrences are recorded per recurrence in one run (e.g. a daily RID left for a year). */
+export const AUTO_PAY_MAX_PER_RUN = 60;
+
+export interface AutoPayPlan {
+  /** Due dates (≤ today) to record, oldest first. */
+  dates: ISODate[];
+  /** The recurrence's next due date once they are recorded. */
+  nextDueDate: ISODate;
+}
+
+/** The occurrences of an active RID recurrence that are due by `today`, or null if there are none. */
+export function autoPayPlan(
+  r: Pick<
+    Recurring,
+    | 'nextDueDate'
+    | 'frequency'
+    | 'customDays'
+    | 'anchorDay'
+    | 'active'
+    | 'deleted'
+    | 'paymentMethod'
+    | 'amountCents'
+  >,
+  today: ISODate,
+): AutoPayPlan | null {
+  if (r.deleted || !r.active || !isAutoPay(r) || !isISODate(r.nextDueDate)) return null;
+  const dates: ISODate[] = [];
+  let due = r.nextDueDate;
+  while (due <= today && dates.length < AUTO_PAY_MAX_PER_RUN) {
+    dates.push(due);
+    due = advanceDueDate(due, r);
+  }
+  return dates.length ? { dates, nextDueDate: due } : null;
+}
+
+/**
+ * Fixed id of the movement recorded for one RID occurrence: two devices that both record it
+ * (one still offline) write the same record, which sync merges into one instead of a duplicate.
+ */
+export function autoPayTxId(recurringId: string, dueDate: ISODate): string {
+  return `rid-${recurringId}-${dueDate}`;
 }
 
 export function validateRecurring(
@@ -92,7 +151,8 @@ export function validateRecurring(
     | 'customDays'
     | 'nextDueDate'
     | 'reminderDaysBefore'
-  >,
+  > &
+    Partial<Pick<Recurring, 'paymentMethod'>> & { categoryType?: 'income' | 'expense' },
 ): string[] {
   const errors: string[] = [];
   if (!r.name.trim()) errors.push('Il nome è obbligatorio.');
@@ -112,6 +172,11 @@ export function validateRecurring(
     r.reminderDaysBefore > 365
   )
     errors.push('Il preavviso deve essere tra 0 e 365 giorni.');
+  if (r.paymentMethod === 'rid') {
+    if (r.categoryType === 'income') errors.push('L’addebito RID vale solo per le spese.');
+    if (r.amountCents === 0)
+      errors.push('Con l’addebito RID serve l’importo: è quello che verrà registrato.');
+  }
   return errors;
 }
 
