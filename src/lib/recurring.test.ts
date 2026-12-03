@@ -4,6 +4,7 @@ import {
   anchorDayFor,
   attentionCount,
   dueStatus,
+  dueOccurrencesFor,
   dueText,
   frequencyText,
   groupByDueStatus,
@@ -144,5 +145,36 @@ describe('labels', () => {
   it('frequencyText', () => {
     expect(frequencyText({ frequency: 'quarterly' })).toBe('trimestrale');
     expect(frequencyText({ frequency: 'custom', customDays: 15 })).toBe('ogni 15 giorni');
+  });
+});
+
+describe('dueOccurrencesFor', () => {
+  const base = {
+    categoryId: 'rent',
+    reminderDaysBefore: 3,
+    active: true,
+    deleted: false,
+  };
+  const list = [
+    { ...base, id: 'far', nextDueDate: '2027-03-20' },
+    { ...base, id: 'soon', nextDueDate: '2027-03-07' },
+    { ...base, id: 'late', nextDueDate: '2027-02-25' },
+    { ...base, id: 'other', categoryId: 'wifi', nextDueDate: '2027-03-01' },
+    { ...base, id: 'off', active: false, nextDueDate: '2027-03-01' },
+    { ...base, id: 'gone', deleted: true, nextDueDate: '2027-03-01' },
+    { ...base, id: 'longReminder', reminderDaysBefore: 30, nextDueDate: '2027-03-25' },
+  ];
+
+  it('keeps overdue and due-within-window of the same category, earliest first', () => {
+    expect(dueOccurrencesFor(list, 'rent', '2027-03-01').map((r) => r.id)).toEqual([
+      'late',
+      'soon',
+      'longReminder',
+    ]);
+  });
+
+  it('returns nothing without a category or a valid date', () => {
+    expect(dueOccurrencesFor(list, '', '2027-03-01')).toEqual([]);
+    expect(dueOccurrencesFor(list, 'rent', '')).toEqual([]);
   });
 });

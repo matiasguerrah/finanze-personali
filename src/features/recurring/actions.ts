@@ -1,7 +1,7 @@
 /** Recurring payment operations (atomic, always through repo). */
 import { repo } from '../../db/repo';
-import type { ISODate, Recurring, Transaction, TxType } from '../../db/types';
-import { advanceDueDate } from '../../lib/recurring';
+import type { ISODate, Recurring, RecurringFrequency, Transaction, TxType } from '../../db/types';
+import { advanceDueDate, anchorDayFor } from '../../lib/recurring';
 
 export interface Payment {
   type: Exclude<TxType, 'transfer'>;
@@ -57,5 +57,68 @@ export async function skipOccurrence(r: Recurring): Promise<Undo> {
     undo: async () => {
       await repo.update('recurring', r.id, { nextDueDate: previousDue });
     },
+  };
+}
+
+/** Month-based frequencies offered when entering a movement (custom stays in Scadenze). */
+export type QuickFrequency = Exclude<RecurringFrequency, 'custom'>;
+
+/**
+ * Saves a movement that is the first occurrence of a new recurrence: the transaction (linked by
+ * recurringId) plus a recurrence whose next due date is one period after the movement's date, so
+ * the paid occurrence is not proposed again.
+ */
+export async function createWithRecurrence(
+  fields: Omit<Transaction, 'id' | 'createdAt' | 'updatedAt' | 'deleted' | 'recurringId'>,
+  frequency: QuickFrequency,
+  name: string,
+): Promise<Undo> {
+  const anchorDay = anchorDayFor(fields.date, frequency);
+  const { tx, rec } = await repo.atomically(async () => {
+    const rec = await repo.create('recurring', {
+      name,
+      amountCents: fields.amountCents,
+      estimated: false,
+      scope: fields.scope,
+      categoryId: fields.categoryId,
+      accountId: fields.accountId,
+      frequency,
+      nextDueDate: advanceDueDate(fields.date, { frequency, anchorDay }),
+      ...(anchorDay ? { anchorDay } : {}),
+      reminderDaysBefore: 3,
+      active: true,
+    });
+    const tx = await repo.create('transactions', { ...fields, recurringId: rec.id });
+    return { tx, rec };
+  });
+  return {
+    undo: () =>
+      repo.atomically(async () => {
+        await repo.softDelete('transactions', tx.id);
+        await repo.softDelete('recurring', rec.id);
+      }),
+  };
+}
+
+/**
+ * A movement entered from the quick-entry sheet that pays the current occurrence of `r`: saves it
+ * linked by recurringId (keeping the user's fields) and moves the recurrence to its next due date.
+ */
+export async function payOccurrenceWith(
+  r: Recurring,
+  fields: Omit<Transaction, 'id' | 'createdAt' | 'updatedAt' | 'deleted' | 'recurringId'>,
+): Promise<Undo> {
+  const previousDue = r.nextDueDate;
+  const tx = await repo.atomically(async () => {
+    const created = await repo.create('transactions', { ...fields, recurringId: r.id });
+    await repo.update('recurring', r.id, { nextDueDate: advanceDueDate(previousDue, r) });
+    return created;
+  });
+  return {
+    undo: () =>
+      repo.atomically(async () => {
+        await repo.softDelete('transactions', tx.id);
+        await repo.update('recurring', r.id, { nextDueDate: previousDue });
+      }),
   };
 }

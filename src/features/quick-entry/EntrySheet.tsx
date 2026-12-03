@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { ArrowLeftRight, Briefcase, ChevronDown, User } from 'lucide-react';
 import { repo, setSetting } from '../../db/repo';
-import type { Account, Activity, Category, Debt, Scope, Transaction, TxType } from '../../db/types';
+import type {
+  Account,
+  Activity,
+  Category,
+  Debt,
+  Recurring,
+  Scope,
+  Transaction,
+  TxType,
+} from '../../db/types';
 import { Sheet } from '../../components/Sheet';
 import { Keypad } from '../../components/Keypad';
 import { Segmented } from '../../components/Segmented';
@@ -15,6 +24,16 @@ import { useToast } from '../../state/toast';
 import { useScopeFilter } from '../../state/scopeFilter';
 import type { EntryRequest } from '../../state/entry';
 import { CategoryGrid } from './CategoryGrid';
+import { createWithRecurrence, payOccurrenceWith, type QuickFrequency } from '../recurring/actions';
+import { advanceDueDate, anchorDayFor, dueOccurrencesFor, dueText } from '../../lib/recurring';
+
+const REPEAT_OPTIONS: { value: QuickFrequency | ''; label: string }[] = [
+  { value: '', label: 'No, solo questa volta' },
+  { value: 'monthly', label: 'Ogni mese' },
+  { value: 'bimonthly', label: 'Ogni 2 mesi' },
+  { value: 'quarterly', label: 'Ogni 3 mesi' },
+  { value: 'yearly', label: 'Ogni anno' },
+];
 
 const ERROR_TEXT: Record<TxDraftError, string> = {
   amount: 'Inserisci un importo.',
@@ -34,6 +53,8 @@ export interface EntryData {
   accounts: Account[];
   activities: Activity[];
   debts: Debt[];
+  /** Non-deleted recurrences: a new movement can pay the current occurrence of one of them. */
+  recurring: Recurring[];
   lastAccountId: string;
 }
 
@@ -46,7 +67,7 @@ interface Props {
 
 export function EntrySheet({ request, data, onClose }: Props) {
   const editing = request.mode === 'edit' ? request.tx : undefined;
-  const { categories, accounts, activities, debts, lastAccountId } = data;
+  const { categories, accounts, activities, debts, recurring, lastAccountId } = data;
   const newReq = request.mode === 'new' ? request : undefined;
   const { scope: scopeFilter } = useScopeFilter();
   const toast = useToast();
@@ -61,12 +82,19 @@ export function EntrySheet({ request, data, onClose }: Props) {
   const [step, setStep] = useState<'category' | 'amount'>(
     categoryId || isTransfer ? 'amount' : 'category',
   );
-  const [amount, setAmount] = useState(
+  /** Amount of the first due recurrence of a category, to prefill a new movement. */
+  const dueAmountFor = (catId: string) => {
+    const cents = dueOccurrencesFor(recurring, catId, todayRome())[0]?.amountCents;
+    return cents ? centsToInput(cents) : '';
+  };
+  const [amount, setAmount] = useState(() =>
     editing
       ? centsToInput(editing.amountCents)
       : newReq?.amountCents
         ? centsToInput(newReq.amountCents)
-        : '',
+        : newReq?.categoryId
+          ? dueAmountFor(newReq.categoryId)
+          : '',
   );
   const [debtId, setDebtId] = useState(editing?.debtId ?? newReq?.debtId ?? '');
   const [accountId, setAccountId] = useState(
@@ -90,6 +118,9 @@ export function EntrySheet({ request, data, onClose }: Props) {
   const [client, setClient] = useState(editing?.client ?? '');
   const [showMore, setShowMore] = useState(Boolean(editing?.tags.length));
   const [showErrors, setShowErrors] = useState(false);
+  const [repeat, setRepeat] = useState<QuickFrequency | ''>('');
+  /** Recurrence this movement pays: undefined = the proposed one, '' = none. */
+  const [occurrenceChoice, setOccurrenceChoice] = useState<string | undefined>(undefined);
 
   const category = categories.find((c) => c.id === categoryId);
   const activeAccounts = accounts.filter((a) => !a.archived || a.id === accountId);
@@ -127,6 +158,21 @@ export function EntrySheet({ request, data, onClose }: Props) {
   const dateValid = isISODate(date);
   const canSave = errors.length === 0 && dateValid;
   const selectedActivity = activities.find((a) => a.id === activityId);
+  // A new expense/income can start a recurrence (Scadenze) with this as the first, paid occurrence.
+  const canRepeat = !editing && !isTransfer;
+  // "È la rata di …?": due recurrences of this category, the earliest proposed by default.
+  const dueMatches = useMemo(
+    () => (canRepeat ? dueOccurrencesFor(recurring, categoryId, date) : []),
+    [canRepeat, recurring, categoryId, date],
+  );
+  const occurrence =
+    occurrenceChoice === undefined
+      ? dueMatches[0]
+      : dueMatches.find((r) => r.id === occurrenceChoice);
+  const nextDue =
+    repeat && dateValid
+      ? advanceDueDate(date, { frequency: repeat, anchorDay: anchorDayFor(date, repeat) })
+      : '';
 
   async function save() {
     if (!canSave) {
@@ -161,15 +207,35 @@ export function EntrySheet({ request, data, onClose }: Props) {
       const clean = Object.fromEntries(
         Object.entries(fields).filter(([, v]) => v !== undefined),
       ) as typeof fields;
-      const created = await repo.create('transactions', clean);
-      toast({
-        message: `Salvato ${label}`,
-        tone: 'success',
-        action: {
-          label: 'Annulla',
-          onClick: () => void repo.softDelete('transactions', created.id),
-        },
-      });
+      if (occurrence) {
+        const { undo } = await payOccurrenceWith(occurrence, clean);
+        toast({
+          message: `Pagata «${occurrence.name}» · ${formatCents(amountCents)}`,
+          tone: 'success',
+          action: { label: 'Annulla', onClick: () => void undo() },
+        });
+      } else if (canRepeat && repeat) {
+        const { undo } = await createWithRecurrence(
+          clean,
+          repeat,
+          clean.note || category?.name || 'Ricorrenza',
+        );
+        toast({
+          message: `Salvato ${label} · prossima il ${formatShortDate(nextDue)} in Scadenze`,
+          tone: 'success',
+          action: { label: 'Annulla', onClick: () => void undo() },
+        });
+      } else {
+        const created = await repo.create('transactions', clean);
+        toast({
+          message: `Salvato ${label}`,
+          tone: 'success',
+          action: {
+            label: 'Annulla',
+            onClick: () => void repo.softDelete('transactions', created.id),
+          },
+        });
+      }
     }
     onClose();
   }
@@ -228,6 +294,8 @@ export function EntrySheet({ request, data, onClose }: Props) {
                 selectedId={categoryId}
                 onPick={(c) => {
                   setCategoryId(c.id);
+                  setOccurrenceChoice(undefined);
+                  if (!editing && !amount) setAmount(dueAmountFor(c.id));
                   if (!editing) setScope(undefined); // follow the new category's default
                   setStep('amount');
                 }}
@@ -426,6 +494,59 @@ export function EntrySheet({ request, data, onClose }: Props) {
                     </option>
                   ))}
                 </select>
+              </label>
+            )}
+            {dueMatches.length > 0 && (
+              <fieldset className="flex flex-col gap-2 rounded-xl border border-line p-3">
+                <legend className="px-1 text-xs text-muted">È una scadenza?</legend>
+                <div className="flex flex-wrap gap-2">
+                  {[...dueMatches, undefined].map((r) => {
+                    const selected = occurrence?.id === r?.id;
+                    return (
+                      <button
+                        key={r?.id ?? 'none'}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setOccurrenceChoice(r?.id ?? '')}
+                        className={`min-h-11 rounded-full border px-4 text-sm ${
+                          selected
+                            ? 'border-accent bg-accent text-accent-fg'
+                            : 'border-line hover:bg-surface'
+                        }`}
+                      >
+                        {r ? `${r.name} · ${dueText(r.nextDueDate, date)}` : 'No, è un’altra'}
+                      </button>
+                    );
+                  })}
+                </div>
+                {occurrence && (
+                  <p className="text-xs text-muted">
+                    La segno come pagata in Scadenze: la prossima sarà il{' '}
+                    {formatShortDate(advanceDueDate(occurrence.nextDueDate, occurrence))}.
+                  </p>
+                )}
+              </fieldset>
+            )}
+            {canRepeat && !occurrence && (
+              <label className="flex flex-col gap-1 text-xs text-muted">
+                Si ripete?
+                <select
+                  className={inputClass + ' text-fg'}
+                  value={repeat}
+                  onChange={(e) => setRepeat(e.target.value as QuickFrequency | '')}
+                >
+                  {REPEAT_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                {nextDue && (
+                  <span>
+                    Questa vale come la prima. La prossima ti verrà riproposta il{' '}
+                    {formatShortDate(nextDue)} in Scadenze.
+                  </span>
+                )}
               </label>
             )}
             {showMore ? (

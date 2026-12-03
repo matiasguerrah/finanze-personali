@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../db/db';
 import { repo } from '../../db/repo';
-import { markPaid, skipOccurrence } from './actions';
+import { createWithRecurrence, markPaid, payOccurrenceWith, skipOccurrence } from './actions';
 
 beforeEach(async () => {
   await Promise.all(db.tables.map((t) => t.clear()));
@@ -54,6 +54,66 @@ describe('skipOccurrence', () => {
     expect(await db.transactions.count()).toBe(0);
     expect((await db.recurring.get(r.id))!.nextDueDate).toBe('2027-02-28');
     await undo();
+    expect((await db.recurring.get(r.id))!.nextDueDate).toBe('2027-01-31');
+  });
+});
+
+describe('createWithRecurrence', () => {
+  const fields = {
+    date: '2027-01-31',
+    type: 'expense' as const,
+    amountCents: 3000,
+    scope: 'personal' as const,
+    categoryId: 'cat',
+    accountId: 'acc',
+    note: '',
+    tags: [],
+  };
+
+  it('saves the paid occurrence and a recurrence due one period later', async () => {
+    const { undo } = await createWithRecurrence(fields, 'monthly', 'Internet');
+    const [rec] = await db.recurring.toArray();
+    const [tx] = await db.transactions.toArray();
+    expect(rec).toMatchObject({
+      name: 'Internet',
+      amountCents: 3000,
+      frequency: 'monthly',
+      nextDueDate: '2027-02-28',
+      anchorDay: 31,
+      active: true,
+    });
+    expect(tx).toMatchObject({ recurringId: rec!.id, amountCents: 3000 });
+
+    await undo();
+    expect((await db.recurring.get(rec!.id))!.deleted).toBe(true);
+    expect((await db.transactions.get(tx!.id))!.deleted).toBe(true);
+  });
+
+  it('quarterly goes three months ahead', async () => {
+    await createWithRecurrence({ ...fields, date: '2027-01-15' }, 'quarterly', 'Acqua');
+    expect((await db.recurring.toArray())[0]!.nextDueDate).toBe('2027-04-15');
+  });
+});
+
+describe('payOccurrenceWith', () => {
+  it('saves the movement linked to the recurrence and advances it, undo reverts both', async () => {
+    const r = await rent();
+    const { undo } = await payOccurrenceWith(r, {
+      date: '2027-01-30',
+      type: 'expense',
+      amountCents: 75000,
+      scope: 'personal',
+      categoryId: 'cat',
+      accountId: 'acc',
+      note: 'gennaio',
+      tags: ['casa'],
+    });
+    const [tx] = await db.transactions.toArray();
+    expect(tx).toMatchObject({ recurringId: r.id, note: 'gennaio', tags: ['casa'] });
+    expect((await db.recurring.get(r.id))!.nextDueDate).toBe('2027-02-28');
+
+    await undo();
+    expect((await db.transactions.get(tx!.id))!.deleted).toBe(true);
     expect((await db.recurring.get(r.id))!.nextDueDate).toBe('2027-01-31');
   });
 });

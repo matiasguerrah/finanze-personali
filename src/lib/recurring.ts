@@ -137,3 +137,28 @@ export function dueText(date: ISODate, today: ISODate): string {
   if (d === -1) return 'scaduta ieri';
   return d > 0 ? `tra ${d} giorni` : `scaduta da ${-d} giorni`;
 }
+
+/** A movement entered up to this many days before a due date (or the reminder, if longer) is proposed as that occurrence. */
+export const OCCURRENCE_MATCH_DAYS = 7;
+
+/**
+ * Active recurrences of the same category whose current occurrence a new movement dated `date`
+ * probably pays: overdue ones and those due within the match window. Earliest due first.
+ */
+export function dueOccurrencesFor<
+  R extends Pick<
+    Recurring,
+    'id' | 'categoryId' | 'nextDueDate' | 'reminderDaysBefore' | 'active' | 'deleted'
+  >,
+>(list: R[], categoryId: string, date: ISODate): R[] {
+  if (!categoryId || !isISODate(date)) return [];
+  return list
+    .filter(
+      (r) =>
+        r.active &&
+        !r.deleted &&
+        r.categoryId === categoryId &&
+        daysBetween(date, r.nextDueDate) <= Math.max(r.reminderDaysBefore, OCCURRENCE_MATCH_DAYS),
+    )
+    .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate) || a.id.localeCompare(b.id));
+}

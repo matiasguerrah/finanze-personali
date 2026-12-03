@@ -28,10 +28,13 @@ Funziona senza connessione: i dati stanno sul dispositivo e si sincronizzano con
 
 - **Altro › Conti**: saldo iniziale, tipo, ambito predefinito. Un conto usato da movimenti non si elimina: si **archivia** (sparisce dalle scelte, i dati restano).
 - Il **Saldo conti** in Home è il denaro sui conti: saldo iniziale + entrate − uscite ± giroconti, contando solo i movimenti con data fino a oggi.
+- In Home il saldo è **nascosto** (`••••• €`): tieni premuto l'occhio per 2 secondi per vederlo. Si nasconde di nuovo toccando l'occhio, dopo 15 secondi o uscendo dall'app.
 - **I debiti non entrano nel saldo**: se hai 50 € sul conto e 100 € di debiti non ancora pagati, il saldo resta +50 €. Il residuo dei debiti è in **Altro › Debiti**; il saldo cala solo quando registri un pagamento.
 
 ### Scadenze
 
+- Inserendo una spesa o un'entrata puoi scegliere **Si ripete?** (ogni mese, 2 mesi, 3 mesi, anno): il movimento vale come prima occorrenza, già pagata, e la ricorrenza nasce in Scadenze con la prossima data. Ogni volta che scade la estingui con **Segna come pagata**.
+- Se inserisci una spesa o un'entrata della stessa categoria di una scadenza già scaduta o in arrivo (entro 7 giorni o entro il preavviso, se è più lungo), l'app chiede **È una scadenza?** e propone quella più vicina, con l'importo già compilato. Se confermi, viene segnata come pagata e passa alla data successiva, come con **Segna come pagata**. Tocca **No, è un'altra** per salvarla come spesa normale.
 - Ricorrenze mensili, bimestrali, trimestrali, annuali o ogni N giorni, con giorni di preavviso. Le mensili tornano al giorno scelto dopo i mesi corti (31 gen → 28 feb → 31 mar).
 - Importo vuoto = "da definire"; "stimato" mostra "~".
 - **Segna come pagata** registra il movimento (importo, data e conto modificabili) e passa alla scadenza successiva; **Salta** passa oltre senza movimento. Entrambe si annullano dal messaggio.
