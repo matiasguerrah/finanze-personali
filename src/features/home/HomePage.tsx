@@ -20,6 +20,7 @@ import { Amount } from '../../components/Amount';
 import { CategoryGrid } from '../quick-entry/CategoryGrid';
 import { BudgetsSummary } from '../budgets/BudgetsSummary';
 import { WorkSummaryCard } from '../tax/WorkSummaryCard';
+import { BalanceCard } from './BalanceCard';
 
 export function HomePage() {
   const [type, setType] = useState<CategoryType>('expense');
@@ -43,18 +44,7 @@ export function HomePage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <Link
-        to="/altro/conti"
-        className="flex min-h-11 items-center gap-3 rounded-2xl bg-surface p-4 hover:bg-surface-2"
-      >
-        <span className="flex flex-1 flex-col">
-          <span className="text-xs text-muted">Saldo conti</span>
-          <span className="text-2xl font-semibold">
-            {balance !== undefined ? <Amount cents={balance} /> : '…'}
-          </span>
-        </span>
-        <ChevronRight size={18} className="text-muted" aria-hidden="true" />
-      </Link>
+      <BalanceCard cents={balance} />
 
       {due > 0 && (
         <Link
